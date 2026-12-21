@@ -45,7 +45,7 @@ if test "x$libnotify" = "xyes"; then
   # check for pkg-config
   PKG_PROG_PKG_CONFIG
   ### generate LIBNOTIFY_CFLAGS, LIBNOTIFY_LIBS
-  PKG_CHECK_MODULES([LIBNOTIFY],[libnotify])
+  PKG_CHECK_MODULES([LIBNOTIFY], [libnotify])
   CFLAGS="$CFLAGS -D_LIBNOTIFY"
 else
   # create empty LD and CFLAGS for LIBNOTIFY
@@ -79,7 +79,7 @@ else
   # check for pkg-config
   PKG_PROG_PKG_CONFIG
   ### generate CMOCKA_CFLAGS, CMOCKA_LIBS
-  PKG_CHECK_MODULES([CMOCKA],[cmocka])
+  PKG_CHECK_MODULES([CMOCKA], [cmocka])
 #  CFLAGS="$CFLAGS -D_TEST" # TEST place in cmocka/Makefile.am
 fi
 
@@ -104,6 +104,9 @@ else
     ;;
   *darwin* | Darwin)
     CFLAGS="$CFLAGS -DMacOS -DOSX -DDarwin -DTERMIOS"
+    ;;
+  *MINGW64* | *MSYS* | Windows)
+    CFLAGS="$CFLAGS -D_Windows"
     ;;
   *)
     CFLAGS="$CFLAGS"

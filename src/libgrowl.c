@@ -10,14 +10,27 @@
 #include <string.h>
 #include <unistd.h>
 #include <limits.h>
+#ifdef _POSIX
 #include <sys/utsname.h>   /* Header for 'uname'  */
 #include <sys/socket.h>
 #include <netdb.h>
 #include <arpa/inet.h> /* inet_addr */
 #include <netdb.h> /* macos? */
+#endif
 #include "libgrowl.h"
 #include "mygntp.h"
 
+#ifdef _Windows
+// Macro to properly export the function when building the DLL
+// __declspec(dllexport) is a Microsoft-specific declaration used by MinGW
+#define DLLEXPORT __declspec(dllexport)
+#endif
+#ifdef _Windows
+// Another simple exported function just to demonstrate
+DLLEXPORT void say_hello() {
+    printf("DLL function called: Hello from the Simple DLL!\n");
+}
+#endif
 #ifndef HOST_NAME_MAX
 #define HOST_NAME_MAX  80
 #endif
@@ -107,6 +120,7 @@ void libgrowl_set_growl_server(char *name)
 	memset(host, 0, sizeof(host));
 	strncpy(host,name,len);
 
+#ifndef _Windows
 	/* if host is not ip, convert to ip */
 {
 	/* this works for macos */
@@ -115,6 +129,7 @@ void libgrowl_set_growl_server(char *name)
 		strcpy(host, inet_ntoa(*(struct in_addr*)(hp->h_addr_list[0])));
 	}
 }
+#endif
 	
 	g_host= host;
 	g_host_name= g_host; /* not used */
@@ -124,17 +139,26 @@ void libgrowl_set_growl_server(char *name)
 		g_port= atoi(port);
 }
 
-/* this infomration retrieve information from unix kernet
+/* this infomration retrieve information from unix kernel
  name return Darwin not Mac OS
  */
 void unix_get_system_name(char *name, int len)
 {
+#ifdef _POSIX
 	int n;
 	struct utsname uname_pointer;
 	uname(&uname_pointer);
 	n= min(len,(int)strlen(uname_pointer.sysname));
 	strncpy(name, uname_pointer.sysname, n);
 	name[n]= '\0';
+#endif
+}
+
+/* should return the name like " Windows 8"
+*/
+void windows_get_system_name(char *name, int len)
+{
+
 }
 
 int get_string_array_size(char **name)
@@ -239,6 +263,7 @@ char *gntp_get_header_value(char *value, int size, char *header_code, char *mess
 }
 
 /* function start with gntp used by internal */
+#ifndef _Windows
 /**
  *  data: gntp message send out, return message can be store here
  *  d_size: size of data buffer, not content, Content size can be obtain from strlen(d_size)
@@ -342,6 +367,13 @@ int gntp_send(char *data, int d_size, char *host, int port, char *reply, int rep
 	
 	return return_status;
 }
+#else
+/* _Windows */
+int gntp_send(char *data, int d_size, char *host, int port, char *reply, int reply_len)
+{
+	return 0;
+}
+#endif
 
 void gntp_format_register_message(char *msg, int msg_size, char *app, char **name)
 {
@@ -418,7 +450,12 @@ void bsd_get_platform_name_version(char *platform, char *version)
  *  @param notifications  notification names to be registered, always end with "\0" eg. {"libgrowl", "send_message", "\0"}
  *  @return 0-fail, !0-success
  */
+#ifdef _Windows
+DLLEXPORT 
 int growl_register_notifications(char *app, char **notifications)
+#else
+int growl_register_notifications(char *app, char **notifications)
+#endif
 {
 	char message[800]; /* package message */
 	char text[800]; /* tmp buffer, use for return status as well */
@@ -445,7 +482,9 @@ int growl_register_notifications(char *app, char **notifications)
 	if (libgrowl_get_minimalist_mode()==FALSE) {
 		char system_name[80], system_version[80];
 
+#ifndef _Windows
 		gethostname(hostname, HOST_NAME_MAX);
+#endif
 		if (debug_level>=2)
 			printf("homename=%s\n", hostname);
 		sprintf(text, "%s: %s%s", HEADER_ORIGIN_MACHINE_NAME, hostname, LINE_BREAK);
@@ -519,7 +558,12 @@ int growl_register_notifications(char *app, char **notifications)
  *  @param content message
  *  @return 0-fail, !0-success
  */
+#ifdef _Windows
+DLLEXPORT 
 int growl_send_notification(char *app, char *notification, char *title, char *content)
+#else
+int growl_send_notification(char *app, char *notification, char *title, char *content)
+#endif
 {
 	char message[800]; /* package message */
 	char text[800]; /* tmp buffer, use for return status as well */
@@ -538,7 +582,9 @@ int growl_send_notification(char *app, char *notification, char *title, char *co
 	if (libgrowl_get_minimalist_mode()==FALSE) {
 		char system_name[80], system_version[80];
 
+#ifndef _Windows
 		gethostname(hostname, HOST_NAME_MAX);
+#endif
 		if (debug_level>=2)
 			printf("homename=%s\n", hostname);
 		sprintf(text, "%s: %s%s", HEADER_ORIGIN_MACHINE_NAME, hostname, LINE_BREAK);
