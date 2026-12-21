@@ -1,0 +1,16 @@
+CC = gcc
+CFLAGS += -Wall -g -D_Windows -D_Win32
+
+all: libgrowl.dll
+
+#libgrowl.a: libgrowl.o
+#	ar -r libgrowl.a libgrowl.o
+
+libgrowl: libgrowl.o
+	$(CC) -c -o libgrowl.o libgrowl.c
+
+libgrowl.dll: libgrowl.o
+	gcc -shared -o libgrowl.dll libgrowl.o -Wl,--out-implib,libgrowl.a
+
+clean:
+	rm -f libgrowl.o libgrowl.a libgrowl.dll
