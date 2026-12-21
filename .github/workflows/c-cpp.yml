@@ -33,5 +33,3 @@ jobs:
       run: CC="tcc" ./configure 
     - name: make check (libnotify)
       run: make clean; make check
-
-
