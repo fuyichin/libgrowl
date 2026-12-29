@@ -14,8 +14,8 @@ growlnotify: growlnotify.o libgrowl.o
 serverhack.o: serverhack.c
 	$(CC) $(CFLAGS) -c serverhack.c `pkg-config --cflags libnotify`
 
-GrowlServerHack: serverhack.o libgrowl.o
-	$(CC) -o GrowlServerHack serverhack.o libgrowl.o `pkg-config --libs libnotify`
+GrowlServerHack: serverhack.o param.o libgrowl.o
+	$(CC) -o GrowlServerHack serverhack.o param.o libgrowl.o `pkg-config --libs libnotify`
 
 clean:
 	rm -f growlnotify

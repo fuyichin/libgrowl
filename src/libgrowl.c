@@ -10,7 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <limits.h>
-#ifdef _POSIX
+#ifndef _Windows
 #include <sys/utsname.h>   /* Header for 'uname'  */
 #include <sys/socket.h>
 #include <netdb.h>
@@ -144,7 +144,7 @@ void libgrowl_set_growl_server(char *name)
  */
 void unix_get_system_name(char *name, int len)
 {
-#ifdef _POSIX
+#ifndef _Windows
 	int n;
 	struct utsname uname_pointer;
 	uname(&uname_pointer);
