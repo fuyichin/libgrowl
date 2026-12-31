@@ -30,6 +30,11 @@ server with fork
 
 server without fork
 -----
+Enabled at compile time with `-D_NO_FORK` (`examples/GrowlServerHackNoFork`
+in `examples/Makefile.am`). In fork mode the `static` line counter in
+`output_message_console()` lives in each child and starts over; without fork
+it stays in the server process and keeps counting (`1:`, `2:`, `3:` ...).
+
 ```
   socket()
   listen()

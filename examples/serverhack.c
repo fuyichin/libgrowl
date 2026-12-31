@@ -10,7 +10,9 @@ NOTIFY. reply ok and send message to dbus.
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#ifndef _NO_FORK
 #include <sys/wait.h>
+#endif
 #ifdef _LIBNOTIFY
 #include <libnotify/notify.h>
 #endif
@@ -25,6 +27,8 @@ char *gntp_get_header_value(char *, int, char *, char *);
 char *serverhack_format_message_ok(char *, char *);
 char *serverhack_format_message_fail(char *, char *, char *);
 void output_message_console(char *title, char *message);
+
+static void handle_connection(int new_socket);
 
 int get_param_mode(char *args[], int argc, char *mode);
 
@@ -47,12 +51,13 @@ int show_line_number= FALSE;
    refer to the documentation of the program flow at the end of this file
 */
 int main(int argc, char *argv[]) {
-	int server_fd, new_socket, valread;
+	int server_fd, new_socket;
 	struct sockaddr_in address;
 	int opt = 1;
 	socklen_t addrlen = sizeof(address);
-	char buffer[MAX_BUFFER_SIZE] = {0};
+#ifndef _NO_FORK
 	pid_t pid;
+#endif
 
 	// This is for testing
 	if (argc>=2) {
@@ -66,7 +71,7 @@ int main(int argc, char *argv[]) {
 		show_line_number= get_param_mode(argv, argc, "--set-nu");
 
 	// Creating socket file descriptor
-	if ((server_fd = socket(AF_INET, SOCK_STREAM, 0)) == 1) {
+	if ((server_fd = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
 		perror("socket failed");
 		exit(EXIT_FAILURE);
 	}
@@ -104,6 +109,7 @@ int main(int argc, char *argv[]) {
 			continue; // Continue to accept other connections even if one fails
 		}
 
+#ifndef _NO_FORK
 		// Forking a new process to handle the connection
 		pid = fork();
 		if (pid < 0) {
@@ -113,92 +119,8 @@ int main(int argc, char *argv[]) {
 		}
 
 		if (pid == 0) { /* child process */
-			char *response;
-			char tmp_message[2000];
-			struct gntp_message gntp_message;
-			char value[160];
-#ifdef _LIBNOTIFY
-			NotifyNotification *growl_notification; /* just forward the message to dbus */
-#endif
-
-			// Child process
 			close(server_fd); // Close the listening socket in the child
-#ifdef _DEBUG
-			printf("===== child process started to read =====\n");
-#endif
-			valread= read(new_socket, buffer, MAX_BUFFER_SIZE);
-#ifdef _DEBUG
-			printf("Child process handling request, read %d bytes: \n", valread);
-#endif
-
-			/* process REGISTER */
-			strcpy(tmp_message, buffer);  /* decode_message will changed the buffer value */
-			gntp_decode_message(tmp_message,&gntp_message);
-#ifdef _DEBUG
-			printf("GNTP message type=%d\n", gntp_message.type);
-			if (gntp_message.type==GNTP_REGISTER)
-				printf("The GNTP message request is REGISTER\n");
-#endif
-			// get Application-Name
-			if (gntp_message.type==GNTP_REGISTER) {
-				strcpy(tmp_message, buffer); /* get_header_value will change the buffer value */
-				value[0]= '\0';
-				gntp_get_header_value(value, sizeof(value), "Application-Name", tmp_message);
-#ifdef _DEBUG
-				printf("application name=%s\n", value);
-#endif
-			}
-
-			/* process gntp messages from here */
-			if (gntp_message.type==GNTP_REGISTER) {
-				// reply register ok
-				serverhack_format_message_ok(tmp_message, "REGISTER");
-				response= tmp_message;
-				send(new_socket, response, strlen(response), 0);
-			} 
-			else if (gntp_message.type==GNTP_NOTIFY) {
-				/* process NOTIFY */
-				char message_title[80], message_text[80]; 
-
-				// reply notify ok
-				serverhack_format_message_ok(tmp_message, "NOTIFY");
-				response= tmp_message;
-				send(new_socket, response, strlen(response), 0);
-
-				// get msg_title and msg_text, whic is the notify title and text
-				strcpy(tmp_message, buffer);  /* decode_message will changed the buffer value */
-				gntp_get_header_value(message_title, sizeof(message_title), "Notification-Title", tmp_message);
-				strcpy(tmp_message, buffer);
-				gntp_get_header_value(message_text, sizeof(message_text), "Notification-Text", tmp_message);
-
-				if (strcmp(message_title,"")==0)
-					strcpy(message_title,"Growl Server Hack");
-#ifdef _LIBNOTIFY
-				if (!console_mode) {
-					/* send notification to dbus */
-					notify_init("growlserverhack"); /* create libnotify init */
-					growl_notification= notify_notification_new( /* send notification message */
-						message_title, message_text, "dialog-information");
-					notify_notification_show(growl_notification, NULL);
-				} 
-				else {
-					/* console_mode */
-					output_message_console(message_title, message_text);
-				}
-#else
-				/* output to console display */
-				if (console_mode)
-					output_message_console(message_title, message_text);
-#endif	
-				}
-			else {
-				// reply fail
-				serverhack_format_message_fail(tmp_message, "405", "unknown message");
-				response= tmp_message;
-				send(new_socket, response, strlen(response), 0);
-			} /* end of processing gntp messages */
-
-           close(new_socket); // Close the client socket
+			handle_connection(new_socket);
 #ifdef _DEBUG
 			printf("child process to be terminated\n");
 #endif
@@ -208,11 +130,112 @@ int main(int argc, char *argv[]) {
 			close(new_socket); // Close the client socket in the parent
 			wait(NULL); // Wait for any child process to finish (to prevent zombies)
 		} /* end of child and parent process */
+#else
+		/* -D_NO_FORK: no fork(), handle the connection in this process so the static
+		   line_count in output_message_console() keeps counting across requests */
+		handle_connection(new_socket);
+#endif
 	} /* end of while loop */
 
 	close(server_fd); // This line is unreachable in the current loop structure
 	return 0;
 }
+
+/*
+* handle one client connection: read the request, process the GNTP message,
+* reply, and close the client socket. Called from the child process (fork mode)
+* or directly from the main loop (-D_NO_FORK).
+*/
+static void handle_connection(int new_socket)
+{
+	char *response;
+	char tmp_message[2000];
+	struct gntp_message gntp_message;
+	char value[160];
+	char buffer[MAX_BUFFER_SIZE]= {0};
+	int valread;
+#ifdef _LIBNOTIFY
+	NotifyNotification *growl_notification; /* just forward the message to dbus */
+#endif
+
+#ifdef _DEBUG
+	printf("===== handle_connection: start to read =====\n");
+#endif
+	valread= read(new_socket, buffer, MAX_BUFFER_SIZE);
+#ifdef _DEBUG
+	printf("handle_connection: read %d bytes\n", valread);
+#endif
+
+	/* process REGISTER */
+	strcpy(tmp_message, buffer);  /* decode_message will changed the buffer value */
+	gntp_decode_message(tmp_message,&gntp_message);
+#ifdef _DEBUG
+	printf("GNTP message type=%d\n", gntp_message.type);
+	if (gntp_message.type==GNTP_REGISTER)
+		printf("The GNTP message request is REGISTER\n");
+#endif
+	// get Application-Name
+	if (gntp_message.type==GNTP_REGISTER) {
+		strcpy(tmp_message, buffer); /* get_header_value will change the buffer value */
+		value[0]= '\0';
+		gntp_get_header_value(value, sizeof(value), "Application-Name", tmp_message);
+#ifdef _DEBUG
+		printf("application name=%s\n", value);
+#endif
+	}
+
+	/* process gntp messages from here */
+	if (gntp_message.type==GNTP_REGISTER) {
+		// reply register ok
+		serverhack_format_message_ok(tmp_message, "REGISTER");
+		response= tmp_message;
+		send(new_socket, response, strlen(response), 0);
+	} 
+	else if (gntp_message.type==GNTP_NOTIFY) {
+		/* process NOTIFY */
+		char message_title[80], message_text[80]; 
+
+		// reply notify ok
+		serverhack_format_message_ok(tmp_message, "NOTIFY");
+		response= tmp_message;
+		send(new_socket, response, strlen(response), 0);
+
+		// get msg_title and msg_text, whic is the notify title and text
+		strcpy(tmp_message, buffer);  /* decode_message will changed the buffer value */
+		gntp_get_header_value(message_title, sizeof(message_title), "Notification-Title", tmp_message);
+		strcpy(tmp_message, buffer);
+		gntp_get_header_value(message_text, sizeof(message_text), "Notification-Text", tmp_message);
+
+		if (strcmp(message_title,"")==0)
+			strcpy(message_title,"Growl Server Hack");
+#ifdef _LIBNOTIFY
+		if (!console_mode) {
+			/* send notification to dbus */
+			notify_init("growlserverhack"); /* create libnotify init */
+			growl_notification= notify_notification_new( /* send notification message */
+				message_title, message_text, "dialog-information");
+			notify_notification_show(growl_notification, NULL);
+		} 
+		else {
+			/* console_mode */
+			output_message_console(message_title, message_text);
+		}
+#else
+		/* output to console display */
+		if (console_mode)
+			output_message_console(message_title, message_text);
+#endif	
+		}
+	else {
+		// reply fail
+		serverhack_format_message_fail(tmp_message, "405", "unknown message");
+		response= tmp_message;
+		send(new_socket, response, strlen(response), 0);
+	} /* end of processing gntp messages */
+
+	close(new_socket); // Close the client socket
+}
+
 /*
 *  quick hack. from reply message ok
 */
@@ -255,7 +278,7 @@ char *serverhack_format_message_fail(char *message, char *code, char *descriptio
 
 /* output to console */
 void output_message_console(char *title, char *message) {
-	static int line_count= 0;
+	static int line_count= 1;
 	if (show_line_number)
 		printf("%d:<%s>[%s]\n", line_count, title, message);
 	else
@@ -277,6 +300,13 @@ while(1) {
 
 	// parent socket continue listing 
 }
+
+// if -D_NO_FORK, no fork(), handle_connection() is called in the server process,
+// the line_count in output_message_console() keeps counting: 1, 2, 3...
+// result of --console --set-nu, one request per connection:
+//   1:<libgrowl>[Hello, libgrowl]
+//   2:<libgrowl>[Hello, libgrowl]
+//   3:<libgrowl>[Hello, libgrowl]
 
 // if -D_LIBNOTIFY, child forward notify message to dbus
 // if -D_LIBNOTIFY + console_mode=1, output message to console display
