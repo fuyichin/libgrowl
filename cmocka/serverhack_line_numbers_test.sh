@@ -1,11 +1,11 @@
 #!/bin/sh
-# Run with port 23053 free and both example programs built.
+# Run after make check with port 23053 free. Pass GrowlServerHackNoFork to test that build.
 set -eu
 
 cd "$(dirname "$0")"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/growl-console.XXXXXXXX")
 log=$tmp/output
-../examples/GrowlServerHack --console --set-nu >"$log" &
+../examples/"${1:-GrowlServerHack}" --console --set-nu >"$log" &
 server=$!
 cleanup() {
 	kill "$server" 2>/dev/null || :
@@ -26,7 +26,7 @@ for message in one two three; do
 	../examples/growlnotify "$message" libgrowl 127.0.0.1
 done
 
-# The response is sent before the child prints. Wait for the last line.
+# The response is sent before the server prints. Wait for the last line.
 for attempt in 1 2 3 4 5; do
 	grep -q 'three' "$log" && break
 	sleep 1

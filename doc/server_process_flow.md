@@ -9,13 +9,16 @@ serverhack (GrowlServerHack)
 
 server with fork
 -----
+The parent keeps the next console line number. It waits for the child and
+advances the counter only when the child reports a numbered notification.
+
 ```
   /* with fork() */
   socket()
   listen()
   while(1) {
     new_socket= accept();
-    pid= fork()l
+    pid= fork();
 
     if (pid==0) { // child
       read socket
@@ -23,6 +26,7 @@ server with fork
     }
     else { // parent 
       close(new_socket);
+      wait for the child and check its exit status
     }
   } // end of while, wait for new socket again
 
@@ -30,6 +34,10 @@ server with fork
 
 server without fork
 -----
+With `-D_NO_FORK` (`examples/GrowlServerHackNoFork`), the server calls
+`handle_connection()` directly and uses its return value to update the
+same counter.
+
 ```
   socket()
   listen()

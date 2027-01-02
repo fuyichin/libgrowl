@@ -390,7 +390,7 @@ void bsd_get_platform_name_version(char *platform, char *version)
     char cmd[64];
     FILE* stdoutFile;
 
-#if defined(_LINUX) || defined(LinuxOS)
+#if defined(_LINUX) || defined(LinuxOS) || defined(__linux__)
 	if (debug_level>=1)
 		printf("This is Linux\n");
 	sprintf(cmd, "uname -s");
@@ -420,7 +420,7 @@ void bsd_get_platform_name_version(char *platform, char *version)
 			platform[strlen(platform)-1]='\0';
     }
 
-#if defined(_LINUX) || defined(LinuxOS)
+#if defined(_LINUX) || defined(LinuxOS) || defined(__linux__)
 	sprintf(cmd, "uname -r");
 #else
     sprintf(cmd, "sw_vers -productVersion");
