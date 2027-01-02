@@ -1,11 +1,12 @@
 CC = gcc
-CFLAGS += -Wall -g
+CFLAGS += -Wall -g -D_POSIX -D_LINUX -D_LinuxOS
 CFLAGS += -I../src
+Program = growlnotify GrowlServerHack GrowlServerHackNoFork
 
-all: growlnotify GrowlServerHack
+all:: $(Program)
 
 libgrowl.o: ../src/libgrowl.c
-	$(CC) $(CFLAGS) -c ../src/libgrowl.c -I../src
+	$(CC) $(CFLAGS) -D_ -c ../src/libgrowl.c -I../src
 
 growlnotify: growlnotify.o libgrowl.o
 #	$(CC) -o growlnotify growlnotify.o -I../src -L../src -lgrowl
@@ -15,15 +16,16 @@ serverhack.o: serverhack.c
 	$(CC) $(CFLAGS) -c serverhack.c `pkg-config --cflags libnotify`
 
 GrowlServerHack: serverhack.o param.o libgrowl.o
+#	$(CC) -o GrowlServerHack serverhack.o param.o libgrowl.o `pkg-config --libs libnotify`
 	$(CC) -o GrowlServerHack serverhack.o param.o libgrowl.o `pkg-config --libs libnotify`
 
 # Handle each connection in the server process.
 GrowlServerHackNoFork: serverhack_nofork.o param.o libgrowl.o
-	$(CC) -o GrowlServerHackNoFork serverhack_nofork.o param.o libgrowl.o `pkg-config --libs libnotify`
+	$(CC) -o GrowlServerHackNoFork serverhack_nofork.o param.o libgrowl.o 
 
 serverhack_nofork.o: serverhack.c
-	$(CC) $(CFLAGS) -D_NO_FORK -c serverhack.c -o serverhack_nofork.o `pkg-config --cflags libnotify`
+	$(CC) $(CFLAGS) -D_NO_FORK -c serverhack.c -o serverhack_nofork.o 
 
 clean:
-	rm -f growlnotify
+	rm -f $(Program)
 	rm -f *.o

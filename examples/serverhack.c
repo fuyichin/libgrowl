@@ -3,6 +3,7 @@ This GrowlHackServer, expecting
 REGISTER. Always reply ok. 
 NOTIFY. reply ok and send message to dbus.
 */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,7 +12,6 @@ NOTIFY. reply ok and send message to dbus.
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #ifndef _NO_FORK
-#include <errno.h>
 #include <sys/wait.h>
 #endif
 #ifdef _LIBNOTIFY
@@ -54,10 +54,10 @@ int show_line_number= FALSE;
 */
 int main(int argc, char *argv[]) {
 	int server_fd, new_socket;
-	unsigned long next_line= 1;
 	struct sockaddr_in address;
 	int opt = 1;
 	socklen_t addrlen = sizeof(address);
+	unsigned long next_line= 1;
 #ifndef _NO_FORK
 	pid_t pid;
 #endif
@@ -104,10 +104,10 @@ int main(int argc, char *argv[]) {
 	printf("Enable _LIBNOTIFY\n");
 #endif
 	printf("Server listening on port %d\n", PORT);
-	fflush(stdout); /* Flush startup messages before the first fork. */
-
+#ifndef _NO_FORK
+	fflush(stdout); /* Do not let each child flush the startup messages. */
+#endif
 	while (1) {
-		int result;
 		// Accepting a connection
 		if ((new_socket = accept(server_fd, (struct sockaddr *)&address, &addrlen)) < 0) {
 			perror("accept");
@@ -124,34 +124,33 @@ int main(int argc, char *argv[]) {
 		}
 
 		if (pid == 0) { /* child process */
+			int result;
 			close(server_fd); // Close the listening socket in the child
 			result= handle_connection(new_socket, next_line);
 #ifdef _DEBUG
 			printf("child process to be terminated\n");
 #endif
-			exit(result);
-		} else {
+			exit(result ? NOTIFICATION_PRINTED : EXIT_SUCCESS); // Terminate child process
+		} else {  /* end of child process */
 			int status;
 			pid_t waited;
 
-			close(new_socket);
+			// Parent process
+			close(new_socket); // Close the client socket in the parent
+			/* Only the parent keeps the count across connections. */
 			do {
 				waited= waitpid(pid, &status, 0);
 			} while (waited < 0 && errno == EINTR);
-			if (waited < 0) {
+			if (waited < 0)
 				perror("waitpid");
-				continue;
-			}
-			if (!WIFEXITED(status))
-				continue;
-			result= WEXITSTATUS(status);
-		}
+			else if (WIFEXITED(status) && WEXITSTATUS(status)==NOTIFICATION_PRINTED)
+				++next_line;
+		} /* end of child and parent process */
 #else
-		result= handle_connection(new_socket, next_line);
+		/* -D_NO_FORK: no fork(), handle the connection in this process so line
+		   numbering keeps counting across requests */
+		next_line+= (unsigned long)handle_connection(new_socket, next_line); // _NO_FORK
 #endif
-		/* growlnotify registers and notifies on separate connections. */
-		if (result==NOTIFICATION_PRINTED)
-			++next_line;
 	} /* end of while loop */
 
 	close(server_fd); // This line is unreachable in the current loop structure
@@ -162,16 +161,17 @@ int main(int argc, char *argv[]) {
 * handle one client connection: read the request, process the GNTP message,
 * reply, and close the client socket. Called from the child process (fork mode)
 * or directly from the main loop (-D_NO_FORK).
+* Returns 1 when a numbered notification line was printed, 0 otherwise.
 */
 static int handle_connection(int new_socket, unsigned long line_number)
 {
-	int result= EXIT_SUCCESS;
 	char *response;
 	char tmp_message[2000];
 	struct gntp_message gntp_message;
 	char value[160];
 	char buffer[MAX_BUFFER_SIZE]= {0};
 	int valread;
+	int printed= 0;
 #ifdef _LIBNOTIFY
 	NotifyNotification *growl_notification; /* just forward the message to dbus */
 #endif
@@ -229,7 +229,7 @@ static int handle_connection(int new_socket, unsigned long line_number)
 		if (console_mode) {
 			output_message_console(message_title, message_text, line_number);
 			if (show_line_number)
-				result= NOTIFICATION_PRINTED;
+				printed= 1;
 		}
 #ifdef _LIBNOTIFY
 		else {
@@ -249,7 +249,7 @@ static int handle_connection(int new_socket, unsigned long line_number)
 	} /* end of processing gntp messages */
 
 	close(new_socket); // Close the client socket
-	return result;
+	return printed;
 }
 
 /*
@@ -298,7 +298,6 @@ void output_message_console(char *title, char *message, unsigned long line_numbe
 		printf("%lu:<%s>[%s]\n", line_number, title, message);
 	else
 		printf("<%s>[%s]\n", title, message);
-	fflush(stdout);
 }
 
 /* explanation of the program flow
@@ -316,8 +315,8 @@ while(1) {
 	// parent socket continue listing 
 }
 
-// The server tracks the next line number. With -D_NO_FORK, handle_connection()
-// returns the result directly instead of passing it through the child exit status.
+// if -D_NO_FORK, no fork(), handle_connection() is called in the server process,
+// the line_count in output_message_console() keeps counting: 1, 2, 3...
 // result of --console --set-nu, one request per connection:
 //   1:<libgrowl>[Hello, libgrowl]
 //   2:<libgrowl>[Hello, libgrowl]
