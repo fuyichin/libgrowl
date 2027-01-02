@@ -172,3 +172,16 @@ GrowlServerHack is created for testing in environment without Growl server, eg. 
 ```
 ./configure --enable-serverhack --disable-libnotify
 ```
+
+By default each connection is handled in a forked child process, so the index
+printed by `--set-nu` starts over at every notification. Building with
+`-D_NO_FORK` handles the connection in the server process instead and the index
+keeps counting (`make check` builds `examples/GrowlServerHackNoFork` this way;
+for the plain Makefile use `make GrowlServerHackNoFork`):
+
+```
+examples/GrowlServerHackNoFork --console --set-nu
+1:<libgrowl>[Hello, libgrowl]
+2:<libgrowl>[Hello, libgrowl]
+3:<libgrowl>[Hello, libgrowl]
+```
