@@ -170,14 +170,17 @@ GrowlServerHack(serverhack.c)
 GrowlServerHack is created for testing in environment without Growl server, eg. chromeOS. The server just forward message to dbus. The minimalist of the server hack just output to console, doesn't need libnotify.
 
 ```
-./configure --enable-serverhack --disable-libnotify
+./configure --disable-libnotify
+make check
 ```
 
-By default each connection is handled in a forked child process, so the index
-printed by `--set-nu` starts over at every notification. Building with
-`-D_NO_FORK` handles the connection in the server process instead and the index
-keeps counting (`make check` builds `examples/GrowlServerHackNoFork` this way;
-for the plain Makefile use `make GrowlServerHackNoFork`):
+`--console --set-nu` numbers notifications from 1. Registration requests
+do not use a number. The default server forks a child for each connection.
+The `-D_NO_FORK` build handles connections in the server process. Both
+print the same line numbers.
+
+For the plain Makefile, run `make -C examples all GrowlServerHackNoFork`
+from a fresh checkout.
 
 ```
 examples/GrowlServerHackNoFork --console --set-nu

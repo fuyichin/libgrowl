@@ -11,6 +11,7 @@ NOTIFY. reply ok and send message to dbus.
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #ifndef _NO_FORK
+#include <errno.h>
 #include <sys/wait.h>
 #endif
 #ifdef _LIBNOTIFY
@@ -26,9 +27,9 @@ char *gntp_get_header_value(char *, int, char *, char *);
 
 char *serverhack_format_message_ok(char *, char *);
 char *serverhack_format_message_fail(char *, char *, char *);
-void output_message_console(char *title, char *message);
+void output_message_console(char *title, char *message, unsigned long line_number);
 
-static void handle_connection(int new_socket);
+static int handle_connection(int new_socket, unsigned long line_number);
 
 int get_param_mode(char *args[], int argc, char *mode);
 
@@ -38,6 +39,7 @@ int get_param_mode(char *args[], int argc, char *mode);
 #endif
 #define PORT 23053
 #define MAX_BUFFER_SIZE 1024
+#define NOTIFICATION_PRINTED 2
 
 #ifdef _LIBNOTIFY
 int console_mode= FALSE;
@@ -52,6 +54,7 @@ int show_line_number= FALSE;
 */
 int main(int argc, char *argv[]) {
 	int server_fd, new_socket;
+	unsigned long next_line= 1;
 	struct sockaddr_in address;
 	int opt = 1;
 	socklen_t addrlen = sizeof(address);
@@ -76,8 +79,8 @@ int main(int argc, char *argv[]) {
 		exit(EXIT_FAILURE);
 	}
 
-	// Forcefully attaching socket to the port 8080
-	if (setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR | SO_REUSEPORT, &opt, sizeof(opt))) {
+	/* Allow a restart without sharing the port with another server. */
+	if (setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt))) {
 		perror("setsockopt");
 		exit(EXIT_FAILURE);
 	}
@@ -101,8 +104,10 @@ int main(int argc, char *argv[]) {
 	printf("Enable _LIBNOTIFY\n");
 #endif
 	printf("Server listening on port %d\n", PORT);
+	fflush(stdout); /* Flush startup messages before the first fork. */
 
 	while (1) {
+		int result;
 		// Accepting a connection
 		if ((new_socket = accept(server_fd, (struct sockaddr *)&address, &addrlen)) < 0) {
 			perror("accept");
@@ -120,21 +125,33 @@ int main(int argc, char *argv[]) {
 
 		if (pid == 0) { /* child process */
 			close(server_fd); // Close the listening socket in the child
-			handle_connection(new_socket);
+			result= handle_connection(new_socket, next_line);
 #ifdef _DEBUG
 			printf("child process to be terminated\n");
 #endif
-			exit(EXIT_SUCCESS); // Terminate child process
-		} else {  /* end of child process */
-			// Parent process
-			close(new_socket); // Close the client socket in the parent
-			wait(NULL); // Wait for any child process to finish (to prevent zombies)
-		} /* end of child and parent process */
+			exit(result);
+		} else {
+			int status;
+			pid_t waited;
+
+			close(new_socket);
+			do {
+				waited= waitpid(pid, &status, 0);
+			} while (waited < 0 && errno == EINTR);
+			if (waited < 0) {
+				perror("waitpid");
+				continue;
+			}
+			if (!WIFEXITED(status))
+				continue;
+			result= WEXITSTATUS(status);
+		}
 #else
-		/* -D_NO_FORK: no fork(), handle the connection in this process so the static
-		   line_count in output_message_console() keeps counting across requests */
-		handle_connection(new_socket);
+		result= handle_connection(new_socket, next_line);
 #endif
+		/* growlnotify registers and notifies on separate connections. */
+		if (result==NOTIFICATION_PRINTED)
+			++next_line;
 	} /* end of while loop */
 
 	close(server_fd); // This line is unreachable in the current loop structure
@@ -146,8 +163,9 @@ int main(int argc, char *argv[]) {
 * reply, and close the client socket. Called from the child process (fork mode)
 * or directly from the main loop (-D_NO_FORK).
 */
-static void handle_connection(int new_socket)
+static int handle_connection(int new_socket, unsigned long line_number)
 {
+	int result= EXIT_SUCCESS;
 	char *response;
 	char tmp_message[2000];
 	struct gntp_message gntp_message;
@@ -208,24 +226,21 @@ static void handle_connection(int new_socket)
 
 		if (strcmp(message_title,"")==0)
 			strcpy(message_title,"Growl Server Hack");
+		if (console_mode) {
+			output_message_console(message_title, message_text, line_number);
+			if (show_line_number)
+				result= NOTIFICATION_PRINTED;
+		}
 #ifdef _LIBNOTIFY
-		if (!console_mode) {
+		else {
 			/* send notification to dbus */
 			notify_init("growlserverhack"); /* create libnotify init */
 			growl_notification= notify_notification_new( /* send notification message */
 				message_title, message_text, "dialog-information");
 			notify_notification_show(growl_notification, NULL);
-		} 
-		else {
-			/* console_mode */
-			output_message_console(message_title, message_text);
 		}
-#else
-		/* output to console display */
-		if (console_mode)
-			output_message_console(message_title, message_text);
-#endif	
-		}
+#endif
+	}
 	else {
 		// reply fail
 		serverhack_format_message_fail(tmp_message, "405", "unknown message");
@@ -234,6 +249,7 @@ static void handle_connection(int new_socket)
 	} /* end of processing gntp messages */
 
 	close(new_socket); // Close the client socket
+	return result;
 }
 
 /*
@@ -277,13 +293,12 @@ char *serverhack_format_message_fail(char *message, char *code, char *descriptio
 }
 
 /* output to console */
-void output_message_console(char *title, char *message) {
-	static int line_count= 1;
+void output_message_console(char *title, char *message, unsigned long line_number) {
 	if (show_line_number)
-		printf("%d:<%s>[%s]\n", line_count, title, message);
+		printf("%lu:<%s>[%s]\n", line_number, title, message);
 	else
 		printf("<%s>[%s]\n", title, message);
-	++line_count;
+	fflush(stdout);
 }
 
 /* explanation of the program flow
@@ -301,8 +316,8 @@ while(1) {
 	// parent socket continue listing 
 }
 
-// if -D_NO_FORK, no fork(), handle_connection() is called in the server process,
-// the line_count in output_message_console() keeps counting: 1, 2, 3...
+// The server tracks the next line number. With -D_NO_FORK, handle_connection()
+// returns the result directly instead of passing it through the child exit status.
 // result of --console --set-nu, one request per connection:
 //   1:<libgrowl>[Hello, libgrowl]
 //   2:<libgrowl>[Hello, libgrowl]

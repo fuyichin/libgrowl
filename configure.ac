@@ -115,6 +115,5 @@ else
 fi
 echo "*** step 2: host_os '$host_os' $CFLAGS"
 
-AC_CONFIG_FILES([Makefile src/Makefile cmocka/Makefile]
-  examples/Makefile)
+AC_CONFIG_FILES([Makefile src/Makefile cmocka/Makefile examples/Makefile])
 AC_OUTPUT
